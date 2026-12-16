@@ -14,7 +14,7 @@
   try { localStorage.removeItem('rabino-raffle-2026-v1'); } catch (e) { /* old test data */ }
   // main spin time (ms); the pin wheel adds its rock-back / tip-over on top of this
   const SPEEDS = { quick: 6500, normal: 9500, suspense: 50000 };      // Smooth: whole spin (ms)
-  const PIN_TOTAL = { quick: 17000, normal: 21000, suspense: 50000 };  // Pin wheel: whole spin, all three rolls (ms)
+  const PIN_TOTAL = { quick: 24000, normal: 30000, suspense: 50000 };  // Pin wheel: whole spin, every roll (ms)
   const STOPS = { pins: 1, smooth: 1 };
   const SHORT = {
     construction: 'Construction', office: 'Office & Holdings', bataan: 'RSSC Bataan',
@@ -102,10 +102,11 @@
   // - Every pin must bend the flapper to get past, which costs the wheel a fixed amount of
   //   energy. At full speed that is barely felt; as it slows, each pin takes a bigger bite
   //   (tick... tick... tick...).
-  // - When it can no longer get over the next pin it stops, and is pushed back: it gathers a
-  //   little speed backwards and rolls back 5 to 10 names (slowing at every pin again) until it
-  //   stops; then it is pushed forward once more into a slow roll of 3 to 6 names, stops against
-  //   a pin, rocks gently and comes to a full stop.
+  // - When it can no longer get over the next pin it stops, then rocks back and forth in long,
+  //   slow rolls: a random number of them (back; back-forward; back-forward-back; or
+  //   back-forward-back-forward), each a random length. Where it finally rests is also random:
+  //   anywhere from 10 names before to 10 names after the place it first stopped, so the first
+  //   stop gives nothing away.
   // The run is simulated first; the fairly-picked winner is then placed in the slot where it stops.
   const HZ = 240;                    // simulation steps per second
   const PIN_W = 0.45;                // how far (in names) a pin bends the flapper before slipping past
@@ -114,9 +115,21 @@
     const dt = 1 / HZ;
     const v0 = 20 + rnd() * 4;       // top speed, names per second
     const TW = 0.7;                  // wind-up time (s)
-    const BACK = 5 + rint(6);        // names to roll back: 5..10
-    const AGAIN = 3 + rint(4);       // names to roll forward again at the end: 3..6
-    const TD = 1.1;                  // how long each push builds up (s)
+    const TD = 1.4;                  // how long each push builds up (s)
+    // the rolls after the first stop, in names (negative = backwards). Pick where it should end
+    // up relative to the first stop (-10..+10, never the same name), then a random number of
+    // rolls of random length that get there; the last roll takes up the difference.
+    const legs = (() => {
+      let D = 0;
+      while (!D) D = rint(21) - 10;
+      for (;;) {
+        const L = 1 + rint(4), out = [];
+        let sum = 0;
+        for (let i = 0; i < L - 1; i++) { const m = (i % 2 ? 1 : -1) * (6 + rint(11)); out.push(m); sum += m; }
+        const last = D - sum, dir = (L - 1) % 2 ? 1 : -1;
+        if (dir * last >= 4 && dir * last <= 18) { out.push(last); return out; }
+      }
+    })();
 
     // one physics step; extra = an added push (used for the roll back)
     const step = (s, drag, extra) => {
@@ -179,24 +192,37 @@
       for (let i = 0; i < 22; i++) { const c = (lo + hi) / 2; if (forward(c).t > fwdGoal) lo = c; else hi = c; }
       return (lo + hi) / 2;
     };
-    const build = (fwdGoal, X, F) => {
-      const drag = dragFor(fwdGoal);
-      const turn = forward(drag, X, F);
-      const turn2 = roll(turn, drag, findPush(turn, drag, -1, false, BACK), -1, false, X, F);
-      return roll(turn2, drag, findPush(turn2, drag, 1, true, AGAIN), 1, true, X, F);
+    // the rolls after the first stop; they have their own friction (rDrag), so how long they
+    // take does not depend on how long the first spin was
+    const rollAll = (s, rDrag, X, F) => {
+      legs.forEach((m, i) => {
+        const dir = Math.sign(m), final = i === legs.length - 1;
+        s = roll(s, rDrag, findPush(s, rDrag, dir, final, Math.abs(m)), dir, final, X, F);
+      });
+      return s;
     };
-    // aim the whole spin (all three rolls) at the chosen length: up to three tries, each
-    // correcting the last; keep the closest
+    const build = (fwdGoal, rDrag, X, F) => rollAll(forward(dragFor(fwdGoal), X, F), rDrag, X, F);
+
+    // time for the rolls: about half a second a name plus a beat for each turn, at most 55% of the spin
     const total = dur / 1000;
-    let fwdGoal = Math.max(3, total - 9), best = null;
-    for (let i = 0; i < 3; i++) {
-      const t = build(fwdGoal).t;
+    const names = legs.reduce((a, m) => a + Math.abs(m), 0);
+    const rollGoal = Math.min(total * 0.55, 1.3 * legs.length + 0.5 * names);
+    // friction for the rolls that makes them take rollGoal (from a typical first stop)
+    const ref = forward(dragFor(total - rollGoal));
+    let lo = 0.05, hi = 6;
+    for (let i = 0; i < 14; i++) { const c = (lo + hi) / 2; if (rollAll(ref, c).t - ref.t > rollGoal) lo = c; else hi = c; }
+    const rDrag = (lo + hi) / 2;
+    // aim the whole spin at the chosen length: up to four tries, each correcting the first
+    // spin's length; keep the closest
+    let fwdGoal = Math.max(3, total - rollGoal), best = null;
+    for (let i = 0; i < 4; i++) {
+      const t = build(fwdGoal, rDrag).t;
       if (!best || Math.abs(t - total) < Math.abs(best.t - total)) best = { t, fwdGoal };
       if (Math.abs(t - total) < 0.6) break;
       fwdGoal = Math.max(3, fwdGoal + total - t);
     }
     const X = [], F = [];
-    const end = build(best.fwdGoal, X, F);
+    const end = build(best.fwdGoal, rDrag, X, F);
     const target = Math.round(end.x);
     const settle = Math.round(HZ * 0.45);              // ease the last hair into the centre of the slot
     for (let i = 1; i <= settle; i++) { const k = i / settle; X.push(end.x + (target - end.x) * k * k * (3 - 2 * k)); F.push(0); }

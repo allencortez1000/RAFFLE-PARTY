@@ -73,6 +73,10 @@
           <p class="eyebrow lime" id="drawEyebrow">Department draw</p>
           <h2 id="drawTitle">&nbsp;</h2>
           <p class="count" id="drawCount">&nbsp;</p>
+          <button id="editSalesBtn" class="sign-edit" type="button" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg>
+            Edit names
+          </button>
         </div>
         <div class="reel" id="reel">
           <i class="flap left" aria-hidden="true"></i>
@@ -130,6 +134,21 @@
   </div>
   <canvas id="confetti" aria-hidden="true"></canvas>
   <div class="flash" aria-hidden="true"></div>
+</div>
+
+<div class="editor" id="editor" hidden role="dialog" aria-modal="true" aria-labelledby="edTitle">
+  <form class="ed-card" id="edForm">
+    <p class="eyebrow red">Live &amp; event guests</p>
+    <h2 id="edTitle">Sales Agent list</h2>
+    <p class="ed-help">One name per line, for example <b>DELA CRUZ, JUAN</b>. You can paste a column from Excel.
+      Everyone on this list is also in the <b>Grand Draw</b>. Names are saved in this browser.</p>
+    <textarea id="edText" spellcheck="false" autocomplete="off" aria-describedby="edStatus" placeholder="DELA CRUZ, JUAN&#10;SANTOS, MARIA&#10;…"></textarea>
+    <p class="ed-status" id="edStatus" aria-live="polite"></p>
+    <div class="ed-actions">
+      <button id="edCancel" class="btn btn-ghost btn-sm" type="button">Cancel</button>
+      <button class="btn btn-sm" type="submit">Save list</button>
+    </div>
+  </form>
 </div>
 
 <div class="sr" aria-live="assertive" id="announce"></div>

@@ -77,6 +77,8 @@ button,input,select{font:inherit;color:inherit}
 .tab[aria-selected="true"] .count{background:rgb(255 255 255 / .16)}
 .tab.grand{border-color:var(--red);color:var(--red)}
 .tab.grand[aria-selected="true"]{background:var(--red);color:var(--white)}
+.tab.sales{border-style:dashed}
+.tab.sales[aria-selected="true"]{border-style:solid}
 .tab.empty:not([aria-selected="true"]){opacity:.5}
 .tab:disabled{cursor:not-allowed}
 .tab:disabled:not([aria-selected="true"]){opacity:.4}
@@ -108,6 +110,11 @@ button,input,select{font:inherit;color:inherit}
 .sign h2{font-size:clamp(1.4rem,.9rem + 2vw,2.75rem);margin:.35rem 0 .3rem;text-wrap:balance}
 .sign .count{font-size:.9rem;color:var(--muted-on-navy);font-variant-numeric:tabular-nums}
 .sign .count b{color:var(--white)}
+.sign-edit{display:inline-flex;align-items:center;gap:.4rem;margin-top:.45rem;min-height:36px;padding:.2rem 1rem;border-radius:999px;border:2px solid var(--lime);background:transparent;color:var(--lime);font:700 .85rem var(--text);cursor:pointer;transition:background var(--t-fast),color var(--t-fast)}
+.sign-edit[hidden]{display:none}
+.sign-edit:hover,.sign-edit:focus-visible{background:var(--lime);color:var(--navy)}
+.sign-edit:disabled{opacity:.4;cursor:not-allowed;background:transparent;color:var(--lime)}
+.sign-edit svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .lawn{height:12px;background:var(--green);margin:0 1.2%}
 
 .reel{position:relative;isolation:isolate;height:clamp(250px,40vh,540px);overflow:hidden;user-select:none}
@@ -188,6 +195,20 @@ button,input,select{font:inherit;color:inherit}
 .w-empty{padding:2rem 1rem;text-align:center;color:var(--muted);font-size:.9rem;line-height:1.5}
 .winners-foot{padding:.75rem 1.1rem 1rem;border-top:1px solid var(--line)}
 .winners-foot .btn{width:100%}
+
+/* ---------- Sales Agent editor ---------- */
+.editor{position:fixed;inset:0;z-index:90;display:grid;place-items:center;padding:clamp(1rem,4vw,3rem);background:rgb(11 1 90 / .8)}
+.editor[hidden]{display:none}
+.ed-card{width:min(94vw,640px);max-height:calc(100vh - 2rem);display:flex;flex-direction:column;gap:.75rem;background:var(--white);border-top:8px solid var(--green);border-radius:20px;padding:clamp(1.1rem,3vw,2rem)}
+.ed-card h2{font-size:clamp(1.6rem,3vw,2.2rem)}
+.ed-help{font-size:.9rem;color:var(--muted);line-height:1.5}
+.ed-help b{color:var(--navy)}
+#edText{flex:1;min-height:220px;height:42vh;resize:vertical;border:2px solid var(--line-strong);border-radius:14px;padding:.8rem 1rem;font:500 1rem/1.6 var(--text);color:var(--navy);text-transform:uppercase}
+#edText:focus{outline:none;border-color:var(--navy)}
+#edText::placeholder{color:var(--muted);opacity:.6}
+.ed-status{font-size:.85rem;font-weight:700;color:var(--navy);min-height:1.3em;line-height:1.45}
+.ed-warn{font-weight:500;color:var(--red-dark)}
+.ed-actions{display:flex;justify-content:flex-end;gap:.6rem;flex-wrap:wrap}
 
 /* ---------- winner modal ---------- */
 .modal{position:fixed;inset:0;z-index:100;display:grid;place-items:center;padding:clamp(1rem,4vw,3rem);background:rgb(11 1 90 / .94)}

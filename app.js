@@ -1,15 +1,19 @@
 /* Rabino Year-End Party 2026 — Raffle Draw
-   - One draw per department, plus a Grand Draw of everyone.
+   - One draw per department (from data.js), a Sales Agent draw (live / event guests, typed in
+     on the page), plus a Grand Draw of everyone, Sales Agents included.
    - Anyone who wins any draw is removed from every other draw (department and Grand).
-   - Winners are saved in this browser (localStorage), so a refresh does not lose them.
+   - Winners and the Sales Agent names are saved in this browser (localStorage), so a refresh
+     does not lose them.
    - Two ways to stop: "Pin wheel" (simulated like a real prize wheel: every pin costs it
-     momentum; it slows to a stop, rolls back 5 to 10 names, then rolls forward slowly 3 to 6
-     names and settles) and "Smooth". The winner is always picked fairly up front. */
+     momentum; it slows to a stop, then rocks back and forth in a random number of long, slow
+     rolls and settles somewhere random) and "Smooth". The winner is always picked fairly up front. */
 (() => {
   'use strict';
 
   const DEPTS = window.RAFFLE_DEPARTMENTS || [];
   const ALL = 'all';
+  const SALES = 'sales';                 // Sales Agent: live / event guests, typed in on the page
+  const OLD_RSSC = ['bataan', 'cavite', 'calapan', 'resorts'];   // merged into 'rssc'
   const STORE = 'rabino-raffle-2026-v2';
   try { localStorage.removeItem('rabino-raffle-2026-v1'); } catch (e) { /* old test data */ }
   // main spin time (ms); the pin wheel adds its rock-back / tip-over on top of this
@@ -17,32 +21,35 @@
   const PIN_TOTAL = { quick: 24000, normal: 30000, suspense: 50000 };  // Pin wheel: whole spin, every roll (ms)
   const STOPS = { pins: 1, smooth: 1 };
   const SHORT = {
-    construction: 'Construction', office: 'Office & Holdings', bataan: 'RSSC Bataan',
-    cavite: 'RSSC Cavite', calapan: 'RSSC Calapan', resorts: 'RSSC Resorts',
-    amica: 'Amica Mart · Coastline · RBAC'
+    construction: 'Construction', office: 'Office & Holdings', rssc: 'RSSC',
+    amica: 'Amica Mart · Coastline · RBAC', [SALES]: 'Sales Agent'
   };
 
   const $ = (s) => document.querySelector(s);
   const mod = (a, n) => ((a % n) + n) % n;
 
   /* ---------- people ---------- */
-  const people = [];
-  const deptLabel = { [ALL]: 'Grand Draw' };
-  DEPTS.forEach((d) => {
-    deptLabel[d.key] = d.label;
-    d.names.forEach((name) => people.push({ id: d.key + '|' + name, name, dept: d.key }));
-  });
+  const deptLabel = { [ALL]: 'Grand Draw', [SALES]: 'Sales Agent' };
+  DEPTS.forEach((d) => { deptLabel[d.key] = d.label; });
 
   /* ---------- state ---------- */
   const state = loadState();
   function loadState() {
-    const def = { winners: [], tab: DEPTS[0] ? DEPTS[0].key : ALL, speed: 'normal', style: 'pins', sound: true, view: 'draw' };
+    const def = { winners: [], sales: [], tab: DEPTS[0] ? DEPTS[0].key : ALL, speed: 'normal', style: 'pins', sound: true, view: 'draw' };
+    // the four RSSC lists became one: move winners saved under the old keys over to 'rssc'
+    const fix = (k) => (OLD_RSSC.includes(k) ? 'rssc' : k);
+    const fixPid = (pid) => {
+      const i = String(pid).indexOf('|');
+      return i > 0 && OLD_RSSC.includes(pid.slice(0, i)) ? 'rssc' + pid.slice(i) : pid;
+    };
     try {
       const s = JSON.parse(localStorage.getItem(STORE));
       if (s && Array.isArray(s.winners)) {
+        const tab = fix(s.tab);
         return {
-          winners: s.winners,
-          tab: (s.tab === ALL || DEPTS.some((d) => d.key === s.tab)) ? s.tab : def.tab,
+          winners: s.winners.map((w) => Object.assign({}, w, { dept: fix(w.dept), draw: fix(w.draw), pid: fixPid(w.pid) })),
+          sales: Array.isArray(s.sales) ? s.sales.filter((x) => typeof x === 'string' && x) : [],
+          tab: (tab === ALL || tab === SALES || DEPTS.some((d) => d.key === tab)) ? tab : def.tab,
           speed: SPEEDS[s.speed] ? s.speed : def.speed,
           style: STOPS[s.style] ? s.style : def.style,
           sound: s.sound !== false,
@@ -55,6 +62,15 @@
   function save() {
     try { localStorage.setItem(STORE, JSON.stringify(state)); } catch (e) { /* storage blocked */ }
   }
+
+  // everyone in the raffle: the department lists, then the Sales Agents typed in on the page
+  let people = [];
+  function buildPeople() {
+    people = [];
+    DEPTS.forEach((d) => d.names.forEach((name) => people.push({ id: d.key + '|' + name, name, dept: d.key })));
+    state.sales.forEach((name) => people.push({ id: SALES + '|' + name, name, dept: SALES }));
+  }
+  buildPeople();
 
   function takenIds() { return new Set(state.winners.map((w) => w.pid)); }
   function poolFor(key) {
@@ -319,7 +335,7 @@
         let txt = '';
         let isQ = false;
         if (mode === 'idle') {
-          if (j === centre) { if (poolEmpty) txt = 'ALL NAMES DRAWN'; else { txt = '?'; isQ = true; } }
+          if (j === centre) { if (poolEmpty) txt = totalFor(state.tab) ? 'ALL NAMES DRAWN' : 'NO NAMES YET'; else { txt = '?'; isQ = true; } }
         } else if (n) {
           txt = list[mod(j, n)].name;
         }
@@ -505,6 +521,7 @@
 
   /* ---------- spin ---------- */
   const spinBtn = $('#spinBtn');
+  const editBtn = $('#editSalesBtn');   // Sales Agent: edit the names (shown on that tab only)
   const prizeEl = $('#prize');
   const modal = $('#modal');
   let raf = 0;
@@ -758,19 +775,19 @@
 
   /* ---------- UI: tabs, header, winners ---------- */
   const tabsEl = $('#tabs');
-  const tabKeys = DEPTS.map((d) => d.key).concat(ALL);
+  const tabKeys = DEPTS.map((d) => d.key).concat(SALES, ALL);
   const tabBtns = {};
   tabKeys.forEach((key) => {
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = 'tab' + (key === ALL ? ' grand' : '');
+    b.className = 'tab' + (key === ALL ? ' grand' : key === SALES ? ' sales' : '');
     b.setAttribute('role', 'tab');
     const label = document.createElement('span');
     label.textContent = key === ALL ? 'Grand Draw · All' : SHORT[key] || deptLabel[key];
     const count = document.createElement('span');
     count.className = 'count';
     b.append(label, count);
-    b.title = key === ALL ? 'Everyone who has not won yet' : deptLabel[key];
+    b.title = key === ALL ? 'Everyone who has not won yet, Sales Agents included' : key === SALES ? 'Live and event guests (you type the names in)' : deptLabel[key];
     b.addEventListener('click', () => selectTab(key));
     tabsEl.appendChild(b);
     tabBtns[key] = b;
@@ -801,18 +818,25 @@
   function renderHead() {
     const key = state.tab;
     const left = poolFor(key).length, total = totalFor(key);
-    $('#drawEyebrow').textContent = key === ALL ? 'Grand Draw · All departments' : 'Department draw';
+    $('#drawEyebrow').textContent = key === ALL ? 'Grand Draw · All departments & Sales Agents' : key === SALES ? 'Live & event guests' : 'Department draw';
     $('#drawTitle').textContent = key === ALL ? 'Everyone' : deptLabel[key];
     const c = $('#drawCount');
     c.innerHTML = '';
-    const b = document.createElement('b'); b.textContent = left;
-    c.append(b, document.createTextNode(` of ${total} names still in the draw`));
+    if (!total) c.textContent = key === SALES ? 'No names yet: press Edit names to add them' : 'No names in this list';
+    else {
+      const b = document.createElement('b'); b.textContent = left;
+      c.append(b, document.createTextNode(` of ${total} names still in the draw`));
+    }
+    editBtn.hidden = key !== SALES;
+    editBtn.disabled = mode === 'spin';
   }
 
   function updateControls() {
     const left = poolFor(state.tab).length;
-    spinBtn.disabled = mode === 'spin' || left === 0;
-    spinBtn.textContent = mode === 'spin' ? 'Spinning…' : left === 0 ? 'All drawn' : 'Spin';
+    const addFirst = state.tab === SALES && !totalFor(SALES);   // empty Sales Agent list: the button opens the editor
+    spinBtn.disabled = mode === 'spin' || (left === 0 && !addFirst);
+    spinBtn.textContent = mode === 'spin' ? 'Spinning…' : addFirst ? 'Add names' : left === 0 ? 'All drawn' : 'Spin';
+    editBtn.disabled = mode === 'spin';
     speedEl.disabled = styleEl.disabled = mode === 'spin';
     renderTabs();
   }
@@ -937,9 +961,75 @@
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   });
 
-  spinBtn.addEventListener('click', spin);
+  spinBtn.addEventListener('click', () => {
+    if (state.tab === SALES && !totalFor(SALES)) openEditor();
+    else spin();
+  });
+
+  /* ---------- Sales Agent list: typed in on the page ---------- */
+  const editor = $('#editor');
+  const edText = $('#edText');
+  const edStatus = $('#edStatus');
+  const clean = (s) => s.replace(/\t+/g, ' ').replace(/\s+/g, ' ').trim().toUpperCase();
+  // names typed in the box: one per line; blank lines and repeats are dropped
+  function parseNames(text) {
+    const seen = new Set(), names = [];
+    let repeats = 0;
+    text.split(/\r?\n/).map(clean).filter(Boolean).forEach((n) => {
+      if (seen.has(n)) repeats++; else { seen.add(n); names.push(n); }
+    });
+    return { names, repeats };
+  }
+  const deptNames = new Map();
+  DEPTS.forEach((d) => d.names.forEach((n) => deptNames.set(clean(n), d.key)));
+  function editorStatus() {
+    const { names, repeats } = parseNames(edText.value);
+    const won = new Set(state.winners.map((w) => w.pid));
+    const inDept = names.filter((n) => deptNames.has(n));
+    const bits = [`${names.length} name${names.length === 1 ? '' : 's'}`];
+    if (repeats) bits.push(`${repeats} repeated line${repeats === 1 ? '' : 's'} will be removed`);
+    const wonN = names.filter((n) => won.has(SALES + '|' + n)).length;
+    if (wonN) bits.push(`${wonN} already won`);
+    edStatus.textContent = bits.join(' · ');
+    if (inDept.length) {
+      const w = document.createElement('span');
+      w.className = 'ed-warn';
+      w.textContent = 'Already in a department list (remove if it is the same person): ' +
+        inDept.map((n) => `${n} (${SHORT[deptNames.get(n)]})`).join(', ');
+      edStatus.append(document.createElement('br'), w);
+    }
+  }
+  function openEditor() {
+    if (mode === 'spin') return;
+    edText.value = state.sales.join('\n') + (state.sales.length ? '\n' : '');
+    editor.hidden = false;
+    editorStatus();
+    edText.focus();
+    edText.setSelectionRange(edText.value.length, edText.value.length);
+  }
+  function closeEditor() { editor.hidden = true; editBtn.focus(); }
+  edText.addEventListener('input', editorStatus);
+  editBtn.addEventListener('click', openEditor);
+  $('#edCancel').addEventListener('click', closeEditor);
+  editor.addEventListener('mousedown', (e) => { if (e.target === editor) closeEditor(); });
+  $('#edForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    state.sales = parseNames(edText.value).names;
+    save();
+    buildPeople();
+    list = [];
+    closeEditor();
+    backToIdle();
+    renderAll();
+    render();
+  });
 
   document.addEventListener('keydown', (e) => {
+    if (!editor.hidden) {
+      if (e.key === 'Escape') { e.preventDefault(); closeEditor(); }
+      else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('#edForm').requestSubmit(); }
+      return;
+    }
     if (!modal.hidden) {
       if (e.key === 'Enter') { e.preventDefault(); $('#doneBtn').click(); }
       if (e.key === ' ') e.preventDefault();

@@ -366,42 +366,115 @@
   }
 
   /* ---------- sound ---------- */
-  let ac = null;
+  // Everything is synthesised (no sound files). It all runs through a limiter, so the
+  // celebration can be loud without crackling.
+  let ac = null, out = null, noiseBuf = null;
   function audioInit() {
-    if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { ac = null; } }
+    if (!ac) {
+      try {
+        ac = new (window.AudioContext || window.webkitAudioContext)();
+        const comp = ac.createDynamicsCompressor();
+        comp.threshold.value = -14; comp.knee.value = 10; comp.ratio.value = 6;
+        comp.attack.value = 0.003; comp.release.value = 0.2;
+        out = ac.createGain(); out.gain.value = 1.4;
+        out.connect(comp); comp.connect(ac.destination);
+        noiseBuf = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
+        const d = noiseBuf.getChannelData(0);
+        for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      } catch (e) { ac = null; }
+    }
     if (ac && ac.state === 'suspended') ac.resume();
   }
-  function tone(freq, t0, dur, type, vol) {
-    const o = ac.createOscillator(), g = ac.createGain();
-    o.type = type; o.frequency.value = freq;
+  const soundOn = () => state.sound && ac;
+  // o: { to: glide to this pitch, detune, attack, hold, lp: [cutoff start, cutoff end] }
+  function tone(freq, t0, dur, type, vol, o) {
+    o = o || {};
+    const osc = ac.createOscillator(), g = ac.createGain();
+    osc.type = type; osc.frequency.setValueAtTime(freq, t0);
+    if (o.to) osc.frequency.exponentialRampToValueAtTime(o.to, t0 + dur);
+    if (o.detune) osc.detune.value = o.detune;
+    const atk = o.attack || 0.006;
     g.gain.setValueAtTime(0.0001, t0);
-    g.gain.exponentialRampToValueAtTime(vol, t0 + 0.008);
+    g.gain.exponentialRampToValueAtTime(vol, t0 + atk);
+    if (o.hold) g.gain.setValueAtTime(vol, t0 + atk + o.hold);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    o.connect(g).connect(ac.destination);
-    o.start(t0); o.stop(t0 + dur + 0.03);
+    let node = osc;
+    if (o.lp) {
+      const f = ac.createBiquadFilter();
+      f.type = 'lowpass'; f.Q.value = 1.5;
+      f.frequency.setValueAtTime(o.lp[0], t0);
+      f.frequency.exponentialRampToValueAtTime(o.lp[1], t0 + Math.min(dur, 0.3));
+      osc.connect(f); node = f;
+    }
+    node.connect(g); g.connect(out);
+    osc.start(t0); osc.stop(t0 + dur + 0.05);
   }
+  function noise(t0, dur, vol, type, freq, q, attack) {
+    const src = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+    src.buffer = noiseBuf; src.loop = true;
+    f.type = type; f.frequency.value = freq; f.Q.value = q || 1;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(vol, t0 + (attack || 0.002));
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    src.connect(f); f.connect(g); g.connect(out);
+    src.start(t0, Math.random() * 1.8); src.stop(t0 + dur + 0.05);
+  }
+
+  // A pin hitting the flapper: a sharp clack, a little ping from the flapper and a woody thock.
+  // At speed the clicks blur into a rattle; as the wheel slows each one rings out louder.
   let lastTick = 0;
-  function tick() {
-    if (!state.sound || !ac) return;
+  function tick(speed) {
+    if (!soundOn()) return;
     const t = ac.currentTime;
-    if (t - lastTick < 0.028) return;
+    if (t - lastTick < 0.02) return;
     lastTick = t;
-    tone(1650, t, 0.03, 'square', 0.035);
-    tone(420, t, 0.05, 'triangle', 0.05);
+    const slow = Math.max(0, Math.min(1, 1 - (speed || 0) / 18));
+    const v = 0.3 + 0.4 * slow;
+    noise(t, 0.025 + 0.035 * slow, v, 'bandpass', 2400 + Math.random() * 700, 3.5);
+    tone(1700 + Math.random() * 200, t, 0.03 + 0.05 * slow, 'triangle', 0.1 + 0.12 * slow);
+    tone(340, t, 0.05 + 0.07 * slow, 'sine', 0.18 + 0.22 * slow, { to: 190 });
   }
+  // the reel settling on the winner
   function thunk() {
-    if (!state.sound || !ac) return;
+    if (!soundOn()) return;
     const t = ac.currentTime;
-    tone(150, t, 0.3, 'sine', 0.35);
-    tone(900, t, 0.06, 'square', 0.05);
+    tone(110, t, 0.5, 'sine', 0.8, { to: 45 });
+    noise(t, 0.18, 0.5, 'lowpass', 1200, 0.8);
+    tone(880, t, 0.25, 'triangle', 0.15);
   }
-  function fanfare() {
-    if (!state.sound || !ac) return;
-    const t = ac.currentTime + 0.05;
-    const notes = [523.25, 659.25, 783.99, 1046.5];
-    notes.forEach((f, i) => tone(f, t + i * 0.11, 0.24, 'triangle', 0.22));
-    notes.forEach((f) => tone(f, t + 0.5, 1.3, 'triangle', 0.09));
-    tone(1318.5, t + 0.5, 1.3, 'sine', 0.05);
+  // the winner: boom and crash, brass fanfare with timpani, a big chord, sparkles, a whistle and applause
+  function celebrate() {
+    if (!soundOn()) return;
+    const t = ac.currentTime + 0.03;
+    tone(130, t, 0.8, 'sine', 1, { to: 38 });
+    noise(t, 0.3, 0.7, 'lowpass', 900, 0.8);
+    noise(t, 2.8, 0.6, 'highpass', 4500, 0.7);
+    const brass = (f, at, d, v) => {
+      [-8, 8].forEach((dt) => tone(f, t + at, d, 'sawtooth', v, { detune: dt, attack: 0.025, hold: d * 0.55, lp: [600, 4200] }));
+      tone(f / 2, t + at, d, 'square', v * 0.45, { attack: 0.025, hold: d * 0.5, lp: [400, 1600] });
+    };
+    const G4 = 392, C5 = 523.25, E5 = 659.25, G5 = 783.99, C6 = 1046.5, E6 = 1318.5;
+    [[G4, 0, 0.15], [C5, 0.16, 0.15], [E5, 0.32, 0.15], [G5, 0.48, 0.36], [E5, 0.86, 0.15], [G5, 1.02, 1.9]]
+      .forEach(([f, a, d]) => brass(f, a, d, 0.2));
+    [C5, E5, G5, C6].forEach((f) => brass(f, 1.02, 2.6, 0.11));
+    [[0.48, 98], [1.02, 131], [1.18, 98], [1.34, 131]].forEach(([a, f]) => {
+      tone(f, t + a, 1, 'sine', 0.85, { to: f * 0.78 });
+      tone(f * 1.5, t + a, 0.5, 'sine', 0.3);
+      noise(t + a, 0.12, 0.35, 'lowpass', 600, 0.7);
+    });
+    noise(t + 1.02, 3.2, 0.55, 'highpass', 5000, 0.7);
+    const bells = [C6, 1174.7, E6, 1568, 1760, 2093, 2637];
+    for (let i = 0; i < 22; i++) {
+      const a = 1.05 + i * 0.11 + Math.random() * 0.05, f = bells[(Math.random() * bells.length) | 0];
+      tone(f, t + a, 0.6, 'sine', 0.16); tone(f * 2, t + a, 0.3, 'sine', 0.05);
+    }
+    tone(1900, t + 1.5, 0.35, 'sine', 0.12, { to: 2900 });
+    tone(2000, t + 1.95, 0.5, 'sine', 0.12, { to: 3100 });
+    for (let i = 0; i < 420; i++) {
+      const a = 0.45 + Math.pow(Math.random(), 0.8) * 4.6;
+      const fade = a < 0.9 ? (a - 0.45) / 0.45 : a > 3.8 ? Math.max(0.05, (5.05 - a) / 1.25) : 1;
+      noise(t + a, 0.02 + Math.random() * 0.035, 0.02 + 0.16 * Math.random() * fade, 'bandpass', 800 + Math.random() * 2200, 1.3);
+    }
   }
 
   /* ---------- spin ---------- */
@@ -434,7 +507,7 @@
     updateControls();
 
     const start = performance.now();
-    let prev = pos, lastIdx = Math.round(pos), lastSample = 0;
+    let prev = pos, lastIdx = Math.round(pos), lastSample = 0, lastNow = start;
     const frame = (now) => {
       let done;
       if (plan.samples) {
@@ -456,9 +529,10 @@
         const v = pos - prev;
         if (Math.abs(v) > 0.0005) flapDir = Math.sign(v);
       }
-      prev = pos;
+      const speed = Math.abs(pos - prev) / Math.max(0.008, (now - lastNow) / 1000);   // names per second
+      prev = pos; lastNow = now;
       const idx = Math.round(pos);
-      if (idx !== lastIdx) { lastIdx = idx; tick(); }
+      if (idx !== lastIdx) { lastIdx = idx; tick(speed); }
       render();
       if (!done) raf = requestAnimationFrame(frame);
       else { flapPush = null; land(winner, target); }
@@ -512,7 +586,7 @@
     openedAt = performance.now();
     $('#announce').textContent = 'Winner: ' + rec.name + ', ' + deptLabel[rec.dept];
     $('#doneBtn').focus();
-    fanfare();
+    celebrate();
     confetti();
   }
   function closeModal() {
@@ -535,26 +609,59 @@
     if (poolFor(state.tab).length) setTimeout(spin, 350);
   });
 
-  /* ---------- confetti ---------- */
-  const cv = $('#confetti');
-  const cx = cv.getContext('2d');
-  let parts = [], craf = 0, cStart = 0, cLast = 0;
-  const CCOL = ['#7AC604', '#92EE04', '#DF371D', '#FFFFFF', '#FFC7BD', '#B9B6DC'];
+  /* ---------- confetti & fireworks ---------- */
+  // Confetti (squares, triangles, dots and ribbons) in waves from cannons in the corners, a pop
+  // from the centre and a rain from the top; fireworks burst behind the winner's card.
+  const cv = $('#confetti'), cx = cv.getContext('2d');
+  const fwc = $('#fireworks'), fx = fwc.getContext('2d');
+  const CCOL = ['#7AC604', '#92EE04', '#DF371D', '#FFFFFF', '#FFC7BD', '#B9B6DC', '#FFD23F'];
+  const R = Math.random;
+  let parts = [], sparks = [], rockets = [], timeline = [], craf = 0, cStart = 0, cLast = 0, rainUntil = 0, dpr = 1;
+  function fitCanvas(c, ctx) {
+    c.width = innerWidth * dpr; c.height = innerHeight * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  function addPiece(x, y, vx, vy) {
+    if (parts.length > 1300) return;                            // keeps weaker laptops smooth
+    const k = R();
+    parts.push({
+      x, y, vx, vy, s: 7 + R() * 9, r: R() * 6.28, vr: (R() - 0.5) * 0.35, f: R() * 6.28, vf: 0.07 + R() * 0.16,
+      kind: k < 0.12 ? 'ribbon' : k < 0.34 ? 'tri' : k < 0.48 ? 'dot' : 'rect',
+      c: CCOL[(R() * CCOL.length) | 0], w: R() * 6.28
+    });
+  }
+  function cannon(x, y, n, ang, spread, vmin, vmax) {
+    for (let i = 0; i < n; i++) { const a = ang + (R() - 0.5) * spread, v = vmin + R() * (vmax - vmin); addPiece(x, y, Math.cos(a) * v, Math.sin(a) * v); }
+  }
+  function rocket() {
+    const H = innerHeight;
+    rockets.push({ x: innerWidth * (0.12 + R() * 0.76), y: H + 10, vx: (R() - 0.5) * 2.5, vy: -Math.sqrt(2 * 0.13 * H * (0.45 + R() * 0.3)), c: CCOL[(R() * CCOL.length) | 0] });
+  }
+  function explode(r) {
+    const n = 70 + ((R() * 40) | 0), twoTone = R() < 0.5 ? CCOL[(R() * CCOL.length) | 0] : r.c;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + R() * 0.1, v = 2 + R() * 5;
+      sparks.push({ x: r.x, y: r.y, px: r.x, py: r.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1, decay: 0.009 + R() * 0.008, c: i % 2 ? r.c : twoTone });
+    }
+  }
   function confetti() {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const W = innerWidth, H = innerHeight;
-    cv.width = W * dpr; cv.height = H * dpr;
-    cx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    parts = [];
-    const add = (x, y, vx, vy) => parts.push({
-      x, y, vx, vy, s: 6 + Math.random() * 8, r: Math.random() * 6.28, vr: (Math.random() - 0.5) * 0.3,
-      f: Math.random() * 6.28, vf: 0.08 + Math.random() * 0.15,
-      tri: Math.random() < 0.3, c: CCOL[(Math.random() * CCOL.length) | 0]
-    });
-    for (let i = 0; i < 90; i++) { const a = -Math.PI / 2 - 0.15 - Math.random() * 0.75; const v = 12 + Math.random() * 14; add(0, H, Math.cos(a) * -v, Math.sin(a) * v); }
-    for (let i = 0; i < 90; i++) { const a = -Math.PI / 2 + 0.15 + Math.random() * 0.75; const v = 12 + Math.random() * 14; add(W, H, Math.cos(a) * -v, Math.sin(a) * v); }
-    for (let i = 0; i < 110; i++) add(Math.random() * W, -20 - Math.random() * H * 0.8, (Math.random() - 0.5) * 2, 1 + Math.random() * 2);
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    fitCanvas(cv, cx); fitCanvas(fwc, fx);
+    const W = innerWidth, H = innerHeight, UP = -Math.PI / 2;
+    parts = []; sparks = []; rockets = [];
+    cannon(0, H, 170, UP + 0.55, 0.7, 14, 27);                  // first blast from both bottom corners
+    cannon(W, H, 170, UP - 0.55, 0.7, 14, 27);
+    cannon(W / 2, H * 0.45, 150, 0, Math.PI * 2, 4, 16);         // pop from the centre
+    rainUntil = performance.now() + 5000;
+    timeline = [
+      { at: 250, fn: rocket }, { at: 600, fn: rocket },
+      { at: 750, fn: () => { cannon(0, H, 120, UP + 0.45, 0.6, 13, 24); cannon(W, H, 120, UP - 0.45, 0.6, 13, 24); } },
+      { at: 1000, fn: rocket }, { at: 1350, fn: rocket },
+      { at: 1500, fn: () => { cannon(0, 0, 90, 0.5, 0.6, 6, 16); cannon(W, 0, 90, Math.PI - 0.5, 0.6, 6, 16); } },
+      { at: 1700, fn: rocket }, { at: 2100, fn: rocket }, { at: 2300, fn: () => cannon(W / 2, H, 160, UP, 0.5, 15, 28) },
+      { at: 2500, fn: rocket }, { at: 2900, fn: rocket }, { at: 3400, fn: rocket }, { at: 4000, fn: rocket }
+    ];
     cStart = cLast = performance.now();
     cancelAnimationFrame(craf);
     craf = requestAnimationFrame(cFrame);
@@ -562,25 +669,66 @@
   function cFrame(now) {
     const dt = Math.min(3, (now - cLast) / 16.67);
     cLast = now;
-    const W = innerWidth, H = innerHeight;
+    const el = now - cStart, W = innerWidth, H = innerHeight;
+    while (timeline.length && timeline[0].at <= el) timeline.shift().fn();
+    if (now < rainUntil) for (let i = 0; i < 3 * dt; i++) addPiece(R() * W, -20, (R() - 0.5) * 2, 1 + R() * 2);
+
+    // confetti
+    cx.setTransform(dpr, 0, 0, dpr, 0, 0);
     cx.clearRect(0, 0, W, H);
-    let alive = 0;
+    parts = parts.filter((p) => p.y < H + 40 && p.x > -80 && p.x < W + 80);
     for (const p of parts) {
-      p.vy += 0.32 * dt; p.vx *= Math.pow(0.985, dt); p.vy = Math.min(p.vy, 5.5);
-      p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.vr * dt; p.f += p.vf * dt;
-      if (p.y > H + 30) continue;
-      alive++;
-      cx.save();
-      cx.translate(p.x, p.y); cx.rotate(p.r); cx.scale(1, Math.cos(p.f));
-      cx.fillStyle = p.c;
-      if (p.tri) { cx.beginPath(); cx.moveTo(-p.s / 2, p.s / 3); cx.lineTo(0, -p.s / 2); cx.lineTo(p.s / 2, p.s / 3); cx.closePath(); cx.fill(); }
-      else cx.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2);
-      cx.restore();
+      p.vy += 0.3 * dt; p.vx *= Math.pow(0.985, dt);
+      p.vy = Math.min(p.vy, p.kind === 'ribbon' ? 3 : 4.8);
+      p.w += 0.06 * dt;
+      p.x += (p.vx + Math.sin(p.w) * 0.6) * dt; p.y += p.vy * dt; p.r += p.vr * dt; p.f += p.vf * dt;
+      const cr = Math.cos(p.r), sr = Math.sin(p.r), sy = Math.cos(p.f);
+      cx.setTransform(dpr * cr, dpr * sr, -dpr * sr * sy, dpr * cr * sy, dpr * p.x, dpr * p.y);
+      cx.fillStyle = cx.strokeStyle = p.c;
+      const s = p.s;
+      if (p.kind === 'rect') cx.fillRect(-s / 2, -s / 4, s, s / 2);
+      else if (p.kind === 'tri') { cx.beginPath(); cx.moveTo(-s / 2, s / 3); cx.lineTo(0, -s / 2); cx.lineTo(s / 2, s / 3); cx.closePath(); cx.fill(); }
+      else if (p.kind === 'dot') { cx.beginPath(); cx.arc(0, 0, s / 3, 0, 6.283); cx.fill(); }
+      else { cx.lineWidth = 3; cx.beginPath(); for (let k = 0; k <= 8; k++) { const x = (k - 4) * s * 0.45, y = Math.sin(p.w * 3 + k * 0.9) * s * 0.35; k ? cx.lineTo(x, y) : cx.moveTo(x, y); } cx.stroke(); }
     }
-    if (alive && now - cStart < 9000) craf = requestAnimationFrame(cFrame);
-    else cx.clearRect(0, 0, W, H);
+    cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // fireworks (on their own canvas behind the card; they leave short glowing trails)
+    fx.globalCompositeOperation = 'destination-out';
+    fx.fillStyle = 'rgba(0,0,0,0.28)';
+    fx.fillRect(0, 0, W, H);
+    fx.globalCompositeOperation = 'lighter';
+    rockets = rockets.filter((r) => {
+      const px = r.x, py = r.y;
+      r.vy += 0.13 * dt; r.x += r.vx * dt; r.y += r.vy * dt;
+      fx.strokeStyle = '#FFE9A8'; fx.lineWidth = 2.5; fx.beginPath(); fx.moveTo(px, py); fx.lineTo(r.x, r.y); fx.stroke();
+      if (r.vy >= -0.5) { explode(r); return false; }
+      return true;
+    });
+    sparks = sparks.filter((sp) => {
+      sp.px = sp.x; sp.py = sp.y;
+      sp.vy += 0.06 * dt; sp.vx *= Math.pow(0.975, dt); sp.vy *= Math.pow(0.975, dt);
+      sp.x += sp.vx * dt; sp.y += sp.vy * dt; sp.life -= sp.decay * dt;
+      if (sp.life <= 0) return false;
+      fx.globalAlpha = Math.min(1, sp.life * 1.4);
+      fx.strokeStyle = sp.c; fx.lineWidth = 2.2;
+      fx.beginPath(); fx.moveTo(sp.px, sp.py); fx.lineTo(sp.x, sp.y); fx.stroke();
+      return true;
+    });
+    fx.globalAlpha = 1;
+    fx.globalCompositeOperation = 'source-over';
+
+    const busy = parts.length || sparks.length || rockets.length || timeline.length || now < rainUntil;
+    if (busy && el < 15000) craf = requestAnimationFrame(cFrame);
+    else stopConfetti();
   }
-  function stopConfetti() { cancelAnimationFrame(craf); cx.clearRect(0, 0, cv.width, cv.height); parts = []; }
+  function stopConfetti() {
+    cancelAnimationFrame(craf);
+    cx.setTransform(1, 0, 0, 1, 0, 0); cx.clearRect(0, 0, cv.width, cv.height);
+    fx.setTransform(1, 0, 0, 1, 0, 0); fx.clearRect(0, 0, fwc.width, fwc.height);
+    fx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    parts = []; sparks = []; rockets = []; timeline = []; rainUntil = 0;
+  }
 
   /* ---------- UI: tabs, header, winners ---------- */
   const tabsEl = $('#tabs');

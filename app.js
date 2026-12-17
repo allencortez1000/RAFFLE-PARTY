@@ -33,6 +33,12 @@
   DEPTS.forEach((d) => { deptLabel[d.key] = d.label; });
 
   /* ---------- state ---------- */
+  // every department name, cleaned, so a Sales Agent entry can be checked against the department lists
+  const clean = (s) => s.replace(/\t+/g, ' ').replace(/\s+/g, ' ').trim().toUpperCase();
+  const deptNames = new Map();
+  DEPTS.forEach((d) => d.names.forEach((n) => deptNames.set(clean(n), d.key)));
+  const inDeptList = (name) => deptNames.has(clean(name));
+
   const state = loadState();
   function loadState() {
     const def = { winners: [], sales: [], tab: DEPTS[0] ? DEPTS[0].key : ALL, speed: 'normal', style: 'pins', sound: true, view: 'draw' };
@@ -48,7 +54,7 @@
         const tab = fix(s.tab);
         return {
           winners: s.winners.map((w) => Object.assign({}, w, { dept: fix(w.dept), draw: fix(w.draw), pid: fixPid(w.pid) })),
-          sales: Array.isArray(s.sales) ? s.sales.filter((x) => typeof x === 'string' && x) : [],
+          sales: Array.isArray(s.sales) ? s.sales.filter((x) => typeof x === 'string' && x && !inDeptList(x)) : [],
           tab: (tab === ALL || tab === SALES || DEPTS.some((d) => d.key === tab)) ? tab : def.tab,
           speed: SPEEDS[s.speed] ? s.speed : def.speed,
           style: STOPS[s.style] ? s.style : def.style,
@@ -970,22 +976,21 @@
   const editor = $('#editor');
   const edText = $('#edText');
   const edStatus = $('#edStatus');
-  const clean = (s) => s.replace(/\t+/g, ' ').replace(/\s+/g, ' ').trim().toUpperCase();
-  // names typed in the box: one per line; blank lines and repeats are dropped
+  // names typed in the box: one per line; blank lines and repeats are dropped, and so is any name
+  // that is already in a department list (that person stays in their department, not in Sales Agent)
   function parseNames(text) {
-    const seen = new Set(), names = [];
+    const seen = new Set(), names = [], inDept = [];
     let repeats = 0;
     text.split(/\r?\n/).map(clean).filter(Boolean).forEach((n) => {
-      if (seen.has(n)) repeats++; else { seen.add(n); names.push(n); }
+      if (seen.has(n)) { repeats++; return; }
+      seen.add(n);
+      if (deptNames.has(n)) inDept.push(n); else names.push(n);
     });
-    return { names, repeats };
+    return { names, repeats, inDept };
   }
-  const deptNames = new Map();
-  DEPTS.forEach((d) => d.names.forEach((n) => deptNames.set(clean(n), d.key)));
   function editorStatus() {
-    const { names, repeats } = parseNames(edText.value);
+    const { names, repeats, inDept } = parseNames(edText.value);
     const won = new Set(state.winners.map((w) => w.pid));
-    const inDept = names.filter((n) => deptNames.has(n));
     const bits = [`${names.length} name${names.length === 1 ? '' : 's'}`];
     if (repeats) bits.push(`${repeats} repeated line${repeats === 1 ? '' : 's'} will be removed`);
     const wonN = names.filter((n) => won.has(SALES + '|' + n)).length;
@@ -994,7 +999,7 @@
     if (inDept.length) {
       const w = document.createElement('span');
       w.className = 'ed-warn';
-      w.textContent = 'Already in a department list (remove if it is the same person): ' +
+      w.textContent = `${inDept.length} already in a department list, will not be added here (stays in the department): ` +
         inDept.map((n) => `${n} (${SHORT[deptNames.get(n)]})`).join(', ');
       edStatus.append(document.createElement('br'), w);
     }

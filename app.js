@@ -35,9 +35,12 @@
   /* ---------- state ---------- */
   // every department name, cleaned, so a Sales Agent entry can be checked against the department lists
   const clean = (s) => s.replace(/\t+/g, ' ').replace(/\s+/g, ' ').trim().toUpperCase();
+  // letters and digits only, so "DELA CRUZ, JUAN" and "Dela Cruz Juan." count as the same person
+  // (one person can never get two entries in the Grand Draw)
+  const nameKey = (s) => clean(s).replace(/[^\p{L}\p{N}]/gu, '');
   const deptNames = new Map();
-  DEPTS.forEach((d) => d.names.forEach((n) => deptNames.set(clean(n), d.key)));
-  const inDeptList = (name) => deptNames.has(clean(name));
+  DEPTS.forEach((d) => d.names.forEach((n) => deptNames.set(nameKey(n), d.key)));
+  const inDeptList = (name) => deptNames.has(nameKey(name));
 
   const state = loadState();
   function loadState() {
@@ -981,10 +984,11 @@
   function parseNames(text) {
     const seen = new Set(), names = [], inDept = [];
     let repeats = 0;
-    text.split(/\r?\n/).map(clean).filter(Boolean).forEach((n) => {
-      if (seen.has(n)) { repeats++; return; }
-      seen.add(n);
-      if (deptNames.has(n)) inDept.push(n); else names.push(n);
+    text.split(/\r?\n/).map(clean).filter((n) => nameKey(n)).forEach((n) => {
+      const k = nameKey(n);
+      if (seen.has(k)) { repeats++; return; }
+      seen.add(k);
+      if (deptNames.has(k)) inDept.push(n); else names.push(n);
     });
     return { names, repeats, inDept };
   }
@@ -1000,7 +1004,7 @@
       const w = document.createElement('span');
       w.className = 'ed-warn';
       w.textContent = `${inDept.length} already in a department list, will not be added here (stays in the department): ` +
-        inDept.map((n) => `${n} (${SHORT[deptNames.get(n)]})`).join(', ');
+        inDept.map((n) => `${n} (${SHORT[deptNames.get(nameKey(n))]})`).join(', ');
       edStatus.append(document.createElement('br'), w);
     }
   }
